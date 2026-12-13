@@ -1,0 +1,63 @@
+#!/usr/bin/python3
+"""Forwards host change notifications from libkrun (vsock port 1030) into the virtio-fs mount."""
+import fcntl
+import socket
+import struct
+import sys
+import time
+
+PORT = 1030
+SET_TAG = 0x40247601  # _IOW('v', 1, char[36])
+
+
+def virtiofs_tag():
+    with open("/proc/mounts") as mounts:
+        for line in mounts:
+            source, _, fstype = line.split()[:3]
+            if fstype == "virtiofs":
+                return source.encode()
+    return None
+
+
+def read_exact(conn, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = conn.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("host closed")
+        buf += chunk
+    return buf
+
+
+def forward(dev):
+    conn = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
+    conn.connect((socket.VMADDR_CID_HOST, PORT))
+    while True:
+        header = read_exact(conn, 16)
+        length = struct.unpack_from("<I", header)[0]
+        message = header + read_exact(conn, length - 16)
+        try:
+            dev.write(message)
+        except OSError as e:
+            # ENOENT: the guest no longer knows the inode, nothing to invalidate.
+            if e.errno != 2:
+                print(f"notify write failed: {e}", file=sys.stderr)
+
+
+def main():
+    while True:
+        tag = virtiofs_tag()
+        if tag is None:
+            time.sleep(1)
+            continue
+        try:
+            with open("/dev/virtiofs-notify", "wb", buffering=0) as dev:
+                fcntl.ioctl(dev, SET_TAG, tag.ljust(36, b"\0"))
+                forward(dev)
+        except (OSError, ConnectionError) as e:
+            print(f"reconnecting: {e}", file=sys.stderr)
+            time.sleep(1)
+
+
+if __name__ == "__main__":
+    main()
