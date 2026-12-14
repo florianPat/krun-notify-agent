@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Forwards host change notifications from libkrun (vsock port 1030) into the virtio-fs mount."""
 import fcntl
+import os
 import socket
 import struct
 import sys
@@ -51,7 +52,8 @@ def main():
             time.sleep(1)
             continue
         try:
-            with open("/dev/virtiofs-notify", "wb", buffering=0) as dev:
+            # No O_CREAT: with the stock module (no such device) open(..., "wb") would create a regular file in /dev.
+            with open(os.open("/dev/virtiofs-notify", os.O_WRONLY), "wb", buffering=0) as dev:
                 fcntl.ioctl(dev, SET_TAG, tag.ljust(36, b"\0"))
                 forward(dev)
         except (OSError, ConnectionError) as e:
