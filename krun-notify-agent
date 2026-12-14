@@ -11,13 +11,14 @@ PORT = 1030
 SET_TAG = 0x40247601  # _IOW('v', 1, char[36])
 
 
-def virtiofs_tag():
+def virtiofs_tags():
+    tags = set()
     with open("/proc/mounts") as mounts:
         for line in mounts:
             source, _, fstype = line.split()[:3]
             if fstype == "virtiofs":
-                return source.encode()
-    return None
+                tags.add(source.encode())
+    return tags
 
 
 def read_exact(conn, n):
@@ -48,11 +49,19 @@ def forward(dev):
 
 
 def main():
+    logged = None
     while True:
-        tag = virtiofs_tag()
-        if tag is None:
-            time.sleep(1)
+        tags = virtiofs_tags()
+        # libkrun notifies about one share, and the messages do not say which; without an agent it
+        # keeps that share's cache timeouts short.
+        if len(tags) != 1:
+            if len(tags) > 1 and logged != tags:
+                print(f"not connecting: several virtiofs shares mounted: {sorted(tags)}", file=sys.stderr)
+                logged = tags
+            time.sleep(5)
             continue
+        logged = None
+        tag = tags.pop()
         try:
             # No O_CREAT: with the stock module (no such device) open(..., "wb") would create a regular file in /dev.
             with open(os.open("/dev/virtiofs-notify", os.O_WRONLY), "wb", buffering=0) as dev:
