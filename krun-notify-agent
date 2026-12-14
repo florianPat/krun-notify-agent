@@ -36,6 +36,8 @@ def forward(dev):
     while True:
         header = read_exact(conn, 16)
         length = struct.unpack_from("<I", header)[0]
+        if not 16 <= length <= 65536:
+            raise ConnectionError("bad frame")
         message = header + read_exact(conn, length - 16)
         try:
             dev.write(message)
